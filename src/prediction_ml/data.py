@@ -40,19 +40,47 @@ def load_daily_series(
     path: Path,
     date_column: str = "date",
     target_column: str = "demand",
+    *,
+    enforce_non_negative: bool = True,
 ) -> pd.Series:
-    """Load a supported table as a sorted, complete, non-negative daily series."""
+    """Load a supported table as a sorted, complete daily numeric series."""
+    series, _ = load_daily_data(
+        path,
+        date_column,
+        target_column,
+        enforce_non_negative=enforce_non_negative,
+    )
+    return series
+
+
+def load_daily_data(
+    path: Path,
+    date_column: str = "date",
+    target_column: str = "demand",
+    feature_columns: list[str] | None = None,
+    *,
+    enforce_non_negative: bool = True,
+) -> tuple[pd.Series, pd.DataFrame | None]:
+    """Load a complete daily target series and optional known historical features."""
     frame = read_tabular_file(path)
 
     if frame.empty:
         raise ValueError("Input data file is empty.")
 
+    feature_columns = list(feature_columns or [])
+    if len(feature_columns) != len(set(feature_columns)):
+        raise ValueError("Feature column names must be unique.")
+    if date_column == target_column or target_column in feature_columns or date_column in feature_columns:
+        raise ValueError("Date, target, and feature columns must have different names.")
     missing_columns = [
-        name for name in (date_column, target_column) if name not in frame.columns
+        name
+        for name in (date_column, target_column, *feature_columns)
+        if name not in frame.columns
     ]
     if missing_columns:
         raise ValueError(
-            "Input data is missing required column(s): " + ", ".join(missing_columns)
+            "Input data is missing required column(s): "
+            + ", ".join(dict.fromkeys(missing_columns))
         )
 
     dates = pd.to_datetime(frame[date_column], errors="coerce", utc=True)
@@ -66,10 +94,12 @@ def load_daily_series(
     values = pd.to_numeric(frame[target_column], errors="coerce")
     if not values.map(isfinite).all():
         raise ValueError(
-            f"Column '{target_column}' must contain finite numeric demand values."
+            f"Column '{target_column}' must contain finite numeric values; blanks are not allowed."
         )
-    if (values < 0).any():
-        raise ValueError(f"Column '{target_column}' must contain non-negative values.")
+    if enforce_non_negative and (values < 0).any():
+        raise ValueError(
+            f"Column '{target_column}' must be non-negative for this command."
+        )
 
     series = pd.Series(values.to_numpy(), index=pd.DatetimeIndex(dates), name=target_column)
     series = series.sort_index()
@@ -77,7 +107,60 @@ def load_daily_series(
     if not series.index.equals(expected_dates):
         raise ValueError("Dates must form a complete daily sequence without gaps.")
 
-    return series
+    if not feature_columns:
+        return series, None
+
+    features = frame.loc[:, feature_columns].copy()
+    for column in feature_columns:
+        features[column] = pd.to_numeric(features[column], errors="coerce")
+        if not features[column].map(isfinite).all():
+            raise ValueError(
+                f"Feature column '{column}' must contain finite numeric values; "
+                "blanks are not allowed."
+            )
+    features.index = pd.DatetimeIndex(dates)
+    features = features.sort_index()
+    return series, features
+
+
+def load_future_features(
+    path: Path,
+    date_column: str,
+    feature_columns: list[str],
+    expected_dates: pd.DatetimeIndex,
+) -> pd.DataFrame:
+    """Load numeric future feature values and require an exact forecast-date match."""
+    frame = read_tabular_file(path)
+    if frame.empty:
+        raise ValueError("Future feature file is empty.")
+    missing = [
+        name for name in (date_column, *feature_columns) if name not in frame.columns
+    ]
+    if missing:
+        raise ValueError(
+            "Future feature file is missing required column(s): " + ", ".join(missing)
+        )
+    dates = pd.to_datetime(frame[date_column], errors="coerce", utc=True)
+    if dates.isna().any():
+        raise ValueError(f"Column '{date_column}' contains an invalid future date.")
+    dates = pd.DatetimeIndex(dates.dt.tz_convert(None).dt.normalize())
+    if dates.has_duplicates:
+        raise ValueError("Future feature file contains duplicate dates.")
+    features = frame.loc[:, feature_columns].copy()
+    for column in feature_columns:
+        features[column] = pd.to_numeric(features[column], errors="coerce")
+        if not features[column].map(isfinite).all():
+            raise ValueError(
+                f"Future feature column '{column}' must contain finite numeric values."
+            )
+    features.index = dates
+    features = features.sort_index()
+    if not features.index.equals(expected_dates):
+        raise ValueError(
+            "Future feature file must contain exactly one row for each forecast date, "
+            "with no missing or extra dates."
+        )
+    return features
 
 
 def write_sample_csv(path: Path, days: int = 240) -> Path:

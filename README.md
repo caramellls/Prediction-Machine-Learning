@@ -60,12 +60,35 @@ Equivalent examples are included as `data/input_formats/sample_demand.json` and 
 ### Daily demand forecast
 
 ```text
-prediction-ml forecast --input PATH [--date-column NAME] [--target-column NAME] [--horizon DAYS] [--output-dir DIR]
+prediction-ml forecast --input PATH [--date-column NAME] [--target-column NAME] [--horizon DAYS] [--feature-columns COLS --future-features PATH] [--allow-negative] [--save-model PATH | --load-model PATH] [--output-dir DIR]
 ```
 
-Input: one row per calendar day with `date,demand`. The default forecast horizon is 7 days. The Random Forest model is evaluated on later historical dates and compared with a seasonal-naive baseline. At least 59 daily observations are required by the default evaluation.
+Input: one row per calendar day with `date,demand` (or your chosen target column). Ridge predicts the next daily change using lagged values, 1/2/3/7-day changes, distance from 7/28-day averages, and day of week, then adds that change to the latest value. Demand is constrained to zero by default; pass `--allow-negative` for targets such as temperatures or prices that can fall below zero.
 
-Outputs: `forecast.csv`, `metrics.json`, and `forecast.png`.
+The default forecast horizon is 7 days. Rolling-origin evaluation uses up to 8 time-ordered folds (at least 3 when the data is shorter) and compares Ridge with last-week and last-value baselines. `metrics.json` includes MAE and WAPE percentage for each. The CLI warns when Ridge loses to the best baseline. At least 59 daily observations are required for the default horizon and three folds.
+
+Outputs: `forecast.csv`, `metrics.json`, `forecast.png`, `backtest_predictions.csv`, and an append-only `prediction_log.csv`. Each log row records UTC creation time, model, target, source filename and SHA-256, training end, forecast date, prediction, and status. The next run reconciles pending dates with newly supplied actuals and records absolute error. Keep the same `--prediction-log` path between runs to maintain this history.
+
+Known future data such as promotions, a holiday flag, or scheduled stock can be included with `--feature-columns`. All feature values for every forecast date must be supplied in a second file; the tool rejects missing or extra dates instead of guessing them:
+
+```powershell
+.\.venv\Scripts\prediction-ml.exe forecast `
+  --input data\history_with_promo.csv `
+  --feature-columns promotion,stock `
+  --future-features data\next_7_days_features.csv `
+  --horizon 7
+```
+
+The history file must contain `date,demand,promotion,stock`; the future file must contain exactly the next 7 `date,promotion,stock` rows. Numeric features can represent a binary holiday flag or quantities. A feature that is not known must be estimated before it is passed in.
+
+Save a trained model for reuse and load it later with the same target and feature schema:
+
+```powershell
+.\.venv\Scripts\prediction-ml.exe forecast --input data\history.csv --save-model outputs\demand_model.joblib
+.\.venv\Scripts\prediction-ml.exe forecast --input data\history.csv --load-model outputs\demand_model.joblib
+```
+
+Loaded artifacts skip fitting and use the validation metrics saved with that model. Those metrics refer to the data and horizon saved in the artifact (`evaluation_end` and `evaluation_horizon`). Only load joblib files you trust.
 
 ### Demand anomaly detection
 
@@ -132,17 +155,47 @@ Extended synthetic examples cover two years of demand/pricing, one year of user 
 
 - Each model uses a time-ordered historical holdout rather than a random row split.
 - Compare model metrics with the baseline included for that task; lower error is not guaranteed on new data.
+- Measured examples with the 7-day horizon and 8 rolling folds: the included Jakarta temperature snapshot scored Ridge MAE 0.67°C, last-value MAE 0.84°C, and seasonal MAE 1.01°C. The included bike-sharing sample scored Ridge MAE 1,086 bikes/day versus 1,050 for the last-value baseline, so the CLI warns that Ridge lost. These are snapshot-specific backtests, not guarantees about future observations.
 - An anomaly flag is a review signal. It does not identify a cause, fraud, or a risk verdict.
 - A user-return score does not explain a person's intent and should not be used for sensitive decisions.
 - Queue predictions assume future arrivals and capacity are supplied. Real queue dynamics also depend on service-time variation, arrival timing, queue rules, breaks, and operational changes.
 - Price recommendations are based on observational historical data, not proven causal price elasticity. They do not include inventory, competitor response, fixed costs, or fairness constraints, and are never applied automatically.
 - Synthetic metrics only describe the generated examples. Validate with representative data before relying on any output.
 
+## Web interface and API
+
+The optional Streamlit interface runs locally and accepts the same tabular formats as the CLI:
+
+```powershell
+python -m pip install -e ".[web]"
+streamlit run src/prediction_ml/streamlit_app.py
+```
+
+Upload a historical file, choose its date and target columns, optionally upload future-known features, and review the forecast and baseline metrics. Uploaded source data is processed through temporary local files; forecast results and the audit log are written under `outputs/streamlit/`.
+
+The optional FastAPI service also binds to localhost by default:
+
+```powershell
+python -m pip install -e ".[web]"
+python -m uvicorn prediction_ml.api:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/docs` for the request schema. `POST /forecast` accepts JSON history rows and returns forecast values, validation metrics, and a warning when the model loses to a baseline. Results and the audit log are stored under `outputs/api/`.
+
+## Tests and scheduled validation
+
+Run the local test suite with `python -m pip install -e ".[test]"` followed by `python -m pytest -q`. GitHub Actions runs pytest on pushes and pull requests. A separate daily workflow fetches the latest available Jakarta weather history, reconciles previous forecast records with newly available values, evaluates the model, and stores forecast artifacts. Its audit-state artifact is retained for 90 days and forecast outputs for 30 days.
+
+All direct and transitive versions for the current Python environment are pinned in `requirements.lock`; project dependencies and optional feature versions are also pinned in `pyproject.toml`.
+
 ## Project structure
 
 ```text
-data/                  Synthetic example inputs
-src/prediction_ml/     CLI and separate prediction modules
+data/                  Synthetic and public example inputs
+src/prediction_ml/     CLI, forecast, API, and web modules
+tests/                 Pytest suite run locally and in GitHub Actions
+scripts/               Public-data refresh utility
+.github/workflows/     Test and scheduled forecast automation
 outputs/               Generated local results (Git-ignored)
 ```
 

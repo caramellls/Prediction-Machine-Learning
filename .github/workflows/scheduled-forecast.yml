@@ -1,0 +1,60 @@
+name: Scheduled Jakarta Forecast
+
+on:
+  schedule:
+    - cron: "20 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  refresh-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Restore previous forecast audit log
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p state
+          run_id="$(gh run list --workflow scheduled-forecast.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [[ -n "$run_id" ]]; then
+            gh run download "$run_id" --name prediction-audit-state --dir state
+          fi
+      - name: Install locked dependencies
+        run: python -m pip install -r requirements.lock
+      - name: Install project
+        run: python -m pip install --no-deps -e .
+      - name: Fetch latest available public history
+        run: python scripts/refresh_jakarta_weather.py --output outputs/scheduled/input.csv --days 730
+      - name: Backtest, reconcile old forecasts, and forecast
+        run: >-
+          prediction-ml forecast
+          --input outputs/scheduled/input.csv
+          --target-column temperature_c
+          --horizon 7
+          --output-dir outputs/scheduled/results
+          --prediction-log state/prediction_log.csv
+      - name: Save rolling forecast audit state
+        uses: actions/upload-artifact@v4
+        with:
+          name: prediction-audit-state
+          path: state/prediction_log.csv
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish forecast and metrics artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jakarta-forecast-${{ github.run_number }}
+          path: outputs/scheduled
+          if-no-files-found: error
+          retention-days: 30
