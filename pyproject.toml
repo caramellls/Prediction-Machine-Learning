@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prediction-ml"
+version = "0.1.0"
+description = "Local machine learning for demand, anomalies, user behavior, queues, and pricing"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.8,<4",
+    "pandas>=2.2,<4",
+    "scikit-learn==1.9.1",
+]
+
+[project.scripts]
+prediction-ml = "prediction_ml.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
