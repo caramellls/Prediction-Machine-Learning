@@ -176,7 +176,9 @@ python -m pip install -e ".[web]"
 streamlit run src/prediction_ml/streamlit_app.py
 ```
 
-Upload a historical file, choose its date and target columns, optionally upload future-known features, and review the forecast and baseline metrics. Uploaded source data is processed through temporary local files; forecast results and the audit log are written under `outputs/streamlit/`.
+Upload a historical file, choose its date and target columns, optionally upload future-known features, and review the forecast with the recent observed history and backtest comparison. The app clears prior results when the input or forecast settings change and shows a plain-language error when it cannot run. Uploaded source data is processed through temporary files on the machine running the app; model artifacts, forecast results, and the audit log are written under `outputs/streamlit/` on that machine. If the app is hosted, uploads reach that server.
+
+Do not upload direct identifiers such as names, phone numbers, or email addresses; replace them with random IDs first. Do not use forecasts to rate an individual's performance or eligibility, including customers or employees. The model cannot anticipate events such as a large promotion, Eid, or year-end holidays unless those events and their future values are represented in the provided data. Without those inputs, it extrapolates historical patterns only.
 
 The optional FastAPI service also binds to localhost by default:
 

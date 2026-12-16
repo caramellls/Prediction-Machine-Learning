@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 
@@ -16,5 +17,65 @@ def test_streamlit_upload_app_renders_without_user_file():
     app = AppTest.from_file(str(app_path)).run(timeout=30)
 
     assert not app.exception
-    assert app.title[0].value == "Prediction ML"
-    assert any("Historical data file" in item.label for item in app.file_uploader)
+    assert app.title[0].value == "Prediksi harian"
+    assert any("File data historis" in item.label for item in app.file_uploader)
+
+
+def test_new_short_upload_clears_previous_results_and_shows_plain_error():
+    app_path = (
+        Path(__file__).parents[1]
+        / "src"
+        / "prediction_ml"
+        / "streamlit_app.py"
+    )
+    app = AppTest.from_file(str(app_path)).run(timeout=30)
+    app.session_state["forecast_frame"] = pd.DataFrame(
+        {"date": ["2026-01-01"], "forecast": [28.2]}
+    )
+    app.session_state["forecast_history"] = pd.Series(
+        [28.0], index=pd.to_datetime(["2025-12-31"]), name="temperature"
+    )
+    app.session_state["forecast_metrics"] = {"model_beats_baselines": True}
+    app.session_state["forecast_result_signature"] = "previous-run"
+    app.session_state["history_upload_signature"] = "previous-file"
+
+    app.file_uploader[0].upload(
+        "short.csv",
+        b"date,demand\n2026-01-01,20\n2026-01-02,22\n",
+        "text/csv",
+    )
+    app.run(timeout=30)
+
+    assert "forecast_frame" not in app.session_state
+    assert not any(item.value == "Hasil prediksi" for item in app.subheader)
+
+    app.button[0].click().run(timeout=30)
+    assert any("minimal 59 hari" in item.value for item in app.error)
+    assert "forecast_frame" not in app.session_state
+
+
+def test_successful_forecast_shows_history_and_prediction_chart():
+    app_path = (
+        Path(__file__).parents[1]
+        / "src"
+        / "prediction_ml"
+        / "streamlit_app.py"
+    )
+    dates = pd.date_range("2025-01-01", periods=65, freq="D")
+    values = [100 + index + (index % 7) * 3 for index in range(len(dates))]
+    history = pd.DataFrame({"date": dates.strftime("%Y-%m-%d"), "demand": values})
+    app = AppTest.from_file(str(app_path)).run(timeout=30)
+    app.file_uploader[0].upload(
+        "history.csv",
+        history.to_csv(index=False).encode("utf-8"),
+        "text/csv",
+    )
+    app.run(timeout=30)
+    app.button[0].click().run(timeout=60)
+
+    assert not app.exception
+    assert app.echarts_chart
+    assert app.session_state["forecast_history"].size == len(history)
+    assert app.session_state["forecast_frame"].shape[0] == 7
+    assert any(item.label == "Rata-rata meleset model" for item in app.metric)
+    assert any(item.label == "Meleset relatif" for item in app.metric)
