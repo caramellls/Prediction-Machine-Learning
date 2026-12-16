@@ -111,7 +111,7 @@ Outputs: `pricing_recommendations.csv`, `metrics.json`, and `pricing.png`.
 
 ## Sample data
 
-The `data/` directory contains deterministic synthetic examples for all five commands, alternate input-format examples in `data/input_formats/`, longer synthetic datasets in `data/extended/`, and two adapted public datasets. The anomaly sample includes injected labels. The synthetic user-event sample contains pseudonymous IDs. Queue and pricing samples include blank target values for future schedules. Synthetic files do not record real users, sales, or service operations.
+The `data/` directory contains deterministic synthetic examples for all five commands, alternate input-format examples in `data/input_formats/`, longer synthetic datasets in `data/extended/`, and three public real-world datasets. The anomaly sample includes injected labels. The synthetic user-event sample contains pseudonymous IDs. Queue and pricing samples include blank target values for future schedules. Synthetic files do not record real users, sales, or service operations.
 
 Try the adapted real-world data with:
 
@@ -119,9 +119,12 @@ Try the adapted real-world data with:
 .\.venv\Scripts\prediction-ml.exe forecast --input data/public_bike_sharing_daily.csv
 .\.venv\Scripts\prediction-ml.exe anomalies --input data/public_bike_sharing_daily.csv
 .\.venv\Scripts\prediction-ml.exe behavior --input data/public_online_retail_activity.json
+.\.venv\Scripts\prediction-ml.exe forecast --input data/public_jakarta_temperature_daily_2026-12-16.csv --target-column temperature_c --horizon 14
 ```
 
 `data/public_bike_sharing_daily.csv` contains 731 daily demand observations adapted from the [UCI Bike Sharing dataset](https://archive.ics.uci.edu/dataset/275/bike-sharing-dataset) by Hadi Fanaee-T (2013), DOI [10.24432/C5W894](https://doi.org/10.24432/C5W894), licensed CC BY 4.0. `data/public_online_retail_activity.json` is derived from [UCI Online Retail](https://archive.ics.uci.edu/dataset/352/online%2Bretail) by Daqing Chen (2015), DOI [10.24432/C5BW33](https://doi.org/10.24432/C5BW33), also licensed CC BY 4.0. The retail example contains 180 selected customers and 1,505 customer-days; source customer IDs are replaced with pseudonyms, and rows are reduced to one activity per customer per day. These public sources are useful for demand/anomaly and activity examples; queue and pricing examples remain synthetic because the public samples do not provide all required capacity, wait, or unit-cost fields.
+
+`data/public_jakarta_temperature_daily_2026-12-16.csv` is a recent snapshot of daily mean 2 m temperature for Jakarta (`date,temperature_c`), retrieved from the [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) on 2026-12-16. It contains 741 dates from 2024-12-01 through 2026-12-11. Historical values are reanalysis estimates built from observations and weather models, not raw readings from one local weather station. The data are distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); credit Open-Meteo and note that the data were converted to a two-column CSV for this project.
 
 Extended synthetic examples cover two years of demand/pricing, one year of user activity, and three months of hourly queue schedules. They are useful for checking how runs behave with more rows, but still do not represent real operations.
 
