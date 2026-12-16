@@ -43,6 +43,18 @@ python3 -m venv .venv
 
 By default, each command writes its files under `outputs/<command>`. Pass `--output-dir` to choose another directory. Generated outputs and virtual environments are ignored by Git.
 
+## Supported input formats
+
+Every command accepts `.csv`, `.tsv`/`.tab`, `.json`, `.jsonl`/`.ndjson`, and `.xlsx` files. JSON files must contain a list of row objects; JSONL files contain one row object per line. Excel input reads the first worksheet, using its first row as column names. Output artifacts remain CSV, JSON, and PNG so they are easy to inspect and share.
+
+For example, the same demand data can be provided as an Excel workbook:
+
+```powershell
+.\.venv\Scripts\prediction-ml.exe forecast --input data/input_formats/sample_demand.xlsx
+```
+
+Equivalent examples are included as `data/input_formats/sample_demand.json` and `data/input_formats/sample_demand.tsv`.
+
 ## Commands
 
 ### Daily demand forecast
@@ -99,7 +111,19 @@ Outputs: `pricing_recommendations.csv`, `metrics.json`, and `pricing.png`.
 
 ## Sample data
 
-The `data/` directory contains deterministic synthetic examples for all five commands. The anomaly sample includes injected labels. The user-event sample contains pseudonymous synthetic IDs. Queue and pricing samples include blank target values for future schedules. None of these files records real users, sales, or service operations.
+The `data/` directory contains deterministic synthetic examples for all five commands, alternate input-format examples in `data/input_formats/`, longer synthetic datasets in `data/extended/`, and two adapted public datasets. The anomaly sample includes injected labels. The synthetic user-event sample contains pseudonymous IDs. Queue and pricing samples include blank target values for future schedules. Synthetic files do not record real users, sales, or service operations.
+
+Try the adapted real-world data with:
+
+```powershell
+.\.venv\Scripts\prediction-ml.exe forecast --input data/public_bike_sharing_daily.csv
+.\.venv\Scripts\prediction-ml.exe anomalies --input data/public_bike_sharing_daily.csv
+.\.venv\Scripts\prediction-ml.exe behavior --input data/public_online_retail_activity.json
+```
+
+`data/public_bike_sharing_daily.csv` contains 731 daily demand observations adapted from the [UCI Bike Sharing dataset](https://archive.ics.uci.edu/dataset/275/bike-sharing-dataset) by Hadi Fanaee-T (2013), DOI [10.24432/C5W894](https://doi.org/10.24432/C5W894), licensed CC BY 4.0. `data/public_online_retail_activity.json` is derived from [UCI Online Retail](https://archive.ics.uci.edu/dataset/352/online%2Bretail) by Daqing Chen (2015), DOI [10.24432/C5BW33](https://doi.org/10.24432/C5BW33), also licensed CC BY 4.0. The retail example contains 180 selected customers and 1,505 customer-days; source customer IDs are replaced with pseudonyms, and rows are reduced to one activity per customer per day. These public sources are useful for demand/anomaly and activity examples; queue and pricing examples remain synthetic because the public samples do not provide all required capacity, wait, or unit-cost fields.
+
+Extended synthetic examples cover two years of demand/pricing, one year of user activity, and three months of hourly queue schedules. They are useful for checking how runs behave with more rows, but still do not represent real operations.
 
 ## Validation and limitations
 

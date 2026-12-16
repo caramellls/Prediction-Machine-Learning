@@ -1,4 +1,4 @@
-"""CSV loading and deterministic sample data for daily demand forecasts."""
+"""Tabular loading and deterministic sample data for prediction workflows."""
 
 from __future__ import annotations
 
@@ -8,28 +8,51 @@ from pathlib import Path
 import pandas as pd
 
 
+def read_tabular_file(path: Path) -> pd.DataFrame:
+    """Read a local CSV, TSV, JSON records file, JSONL, or first-sheet XLSX table."""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".csv":
+            return pd.read_csv(path)
+        if suffix in {".tsv", ".tab"}:
+            return pd.read_csv(path, sep="\t")
+        if suffix == ".json":
+            return pd.read_json(path, orient="records")
+        if suffix in {".jsonl", ".ndjson"}:
+            return pd.read_json(path, orient="records", lines=True)
+        if suffix == ".xlsx":
+            return pd.read_excel(path, sheet_name=0, engine="openpyxl")
+    except ImportError as error:
+        raise ValueError(
+            "Excel input requires openpyxl; install project dependencies with 'pip install -e .'."
+        ) from error
+    except pd.errors.EmptyDataError as error:
+        raise ValueError(f"Input data file '{path.name}' is empty.") from error
+    except (OSError, ValueError, pd.errors.ParserError) as error:
+        raise ValueError(f"Could not read {path.name}: {error}") from error
+
+    supported = ".csv, .tsv, .tab, .json, .jsonl, .ndjson, and .xlsx"
+    raise ValueError(f"Unsupported input format '{suffix}'. Supported formats: {supported}.")
+
+
 def load_daily_series(
     path: Path,
     date_column: str = "date",
     target_column: str = "demand",
 ) -> pd.Series:
-    """Load a CSV as a sorted, complete, non-negative daily series."""
-    try:
-        frame = pd.read_csv(path)
-    except pd.errors.EmptyDataError as error:
-        raise ValueError("Input CSV is empty.") from error
-    except OSError as error:
-        raise ValueError(f"Could not read input CSV: {error}") from error
+    """Load a supported table as a sorted, complete, non-negative daily series."""
+    frame = read_tabular_file(path)
 
     if frame.empty:
-        raise ValueError("Input CSV is empty.")
+        raise ValueError("Input data file is empty.")
 
     missing_columns = [
         name for name in (date_column, target_column) if name not in frame.columns
     ]
     if missing_columns:
         raise ValueError(
-            "CSV is missing required column(s): " + ", ".join(missing_columns)
+            "Input data is missing required column(s): " + ", ".join(missing_columns)
         )
 
     dates = pd.to_datetime(frame[date_column], errors="coerce", utc=True)
@@ -38,7 +61,7 @@ def load_daily_series(
     dates = dates.dt.tz_convert(None).dt.normalize()
 
     if dates.duplicated().any():
-        raise ValueError("CSV contains duplicate dates.")
+        raise ValueError("Input data contains duplicate dates.")
 
     values = pd.to_numeric(frame[target_column], errors="coerce")
     if not values.map(isfinite).all():

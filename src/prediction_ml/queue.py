@@ -9,6 +9,8 @@ import pandas as pd
 from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import RandomForestRegressor
 
+from prediction_ml.data import read_tabular_file
+
 
 FEATURE_COLUMNS = (
     "arrivals",
@@ -27,7 +29,7 @@ MIN_LABELLED_INTERVALS = 100
 def load_queue_data(path: Path) -> pd.DataFrame:
     """Load a contiguous hourly history followed by optional unlabeled schedule rows."""
     try:
-        frame = pd.read_csv(path)
+        frame = read_tabular_file(path)
     except pd.errors.EmptyDataError as error:
         raise ValueError("Queue CSV is empty.") from error
     except OSError as error:

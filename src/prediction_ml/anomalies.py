@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 
+from prediction_ml.data import read_tabular_file
+
 
 MIN_ANOMALY_HISTORY = 35
 _MIN_SEASONAL_REFERENCES = 4
@@ -117,7 +119,7 @@ def load_binary_labels(
 ) -> pd.Series:
     """Load and align an explicitly selected 0/1 label column to the series."""
     try:
-        frame = pd.read_csv(path)
+        frame = read_tabular_file(path)
     except (OSError, pd.errors.EmptyDataError) as error:
         raise ValueError(f"Could not read label column: {error}") from error
     missing = [name for name in (date_column, label_column) if name not in frame.columns]

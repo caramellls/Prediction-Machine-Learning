@@ -10,6 +10,8 @@ from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
 
+from prediction_ml.data import read_tabular_file
+
 
 FEATURE_COLUMNS = (
     "days_since_last_activity",
@@ -28,7 +30,7 @@ MIN_LABELLED_DATES = 12
 def load_event_log(path: Path) -> pd.DataFrame:
     """Load an event CSV with pseudonymous IDs and UTC-normalized event dates."""
     try:
-        frame = pd.read_csv(path)
+        frame = read_tabular_file(path)
     except pd.errors.EmptyDataError as error:
         raise ValueError("Event CSV is empty.") from error
     except OSError as error:

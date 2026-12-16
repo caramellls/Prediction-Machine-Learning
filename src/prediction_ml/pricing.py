@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 
+from prediction_ml.data import read_tabular_file
+
 
 FEATURE_COLUMNS = (
     "price",
@@ -26,7 +28,7 @@ MIN_HISTORICAL_DAYS = 150
 def load_pricing_data(path: Path) -> pd.DataFrame:
     """Load daily history followed by blank-price/blank-sales future rows."""
     try:
-        frame = pd.read_csv(path)
+        frame = read_tabular_file(path)
     except pd.errors.EmptyDataError as error:
         raise ValueError("Pricing CSV is empty.") from error
     except OSError as error:
