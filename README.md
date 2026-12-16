@@ -105,10 +105,12 @@ Outputs: `anomalies.csv`, `metrics.json`, and `anomalies.png`.
 ### Seven-day user return estimate
 
 ```text
-prediction-ml behavior --input PATH [--output-dir DIR]
+prediction-ml behavior --input PATH [--threshold FLOAT] [--output-dir DIR]
 ```
 
 Input: an event log with `user_id,event_time`, one row per activity. Use pseudonymous IDs. Timestamps are normalized to UTC dates. The model uses activity recency/counts and calendar features; it does not use user IDs as model features. Weekly snapshots are evaluated chronologically, and the latest snapshot is scored for at least one recorded activity during the next 7 days.
+
+The default decision threshold is `0.25`; change it with `--threshold`. Lower thresholds generally catch more returning users (higher recall) while also flagging more users who do not return (lower precision). `metrics.json` reports the chosen threshold and holdout precision, recall, F1, and confusion counts. `behavior_predictions.csv` includes both the estimated probability and the threshold-based `predicted_return_7d` decision. Scores are not calibrated guarantees.
 
 Outputs: `behavior_predictions.csv`, `metrics.json`, and `behavior.png`.
 
@@ -147,6 +149,8 @@ Try the adapted real-world data with:
 
 `data/public_bike_sharing_daily.csv` contains 731 daily demand observations adapted from the [UCI Bike Sharing dataset](https://archive.ics.uci.edu/dataset/275/bike-sharing-dataset) by Hadi Fanaee-T (2013), DOI [10.24432/C5W894](https://doi.org/10.24432/C5W894), licensed CC BY 4.0. `data/public_online_retail_activity.json` is derived from [UCI Online Retail](https://archive.ics.uci.edu/dataset/352/online%2Bretail) by Daqing Chen (2015), DOI [10.24432/C5BW33](https://doi.org/10.24432/C5BW33), also licensed CC BY 4.0. The retail example contains 180 selected customers and 1,505 customer-days; source customer IDs are replaced with pseudonyms, and rows are reduced to one activity per customer per day. These public sources are useful for demand/anomaly and activity examples; queue and pricing examples remain synthetic because the public samples do not provide all required capacity, wait, or unit-cost fields.
 
+To use external drivers for bike demand or prices, add their historical values as numeric columns in the history file and supply the same columns for every forecast date with `--feature-columns` and `--future-features`. For bike demand, possible columns include `holiday,workingday,weathersit,temp,hum,windspeed`; future weather must come from a weather forecast or an explicitly documented estimate. UCI's bike weather columns are observed weather, so using those observations in a historical backtest assumes future weather was known and can make the score too optimistic. For Brent or other market prices, possible drivers include a currency index, inventory releases, and known calendar events, but unknown future values still need forecasts. A backtest using exogenous values is meaningful only when those values would have been available at the prediction time. Forecast results for market prices are not validated investment signals.
+
 `data/public_jakarta_temperature_daily_2026-12-16.csv` is a recent snapshot of daily mean 2 m temperature for Jakarta (`date,temperature_c`), retrieved from the [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) on 2026-12-16. It contains 741 dates from 2024-12-01 through 2026-12-11. Historical values are reanalysis estimates built from observations and weather models, not raw readings from one local weather station. The data are distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); credit Open-Meteo and note that the data were converted to a two-column CSV for this project.
 
 Extended synthetic examples cover two years of demand/pricing, one year of user activity, and three months of hourly queue schedules. They are useful for checking how runs behave with more rows, but still do not represent real operations.
@@ -156,6 +160,7 @@ Extended synthetic examples cover two years of demand/pricing, one year of user 
 - Each model uses a time-ordered historical holdout rather than a random row split.
 - Compare model metrics with the baseline included for that task; lower error is not guaranteed on new data.
 - Measured examples with the 7-day horizon and 8 rolling folds: the included Jakarta temperature snapshot scored Ridge MAE 0.67°C, last-value MAE 0.84°C, and seasonal MAE 1.01°C. The included bike-sharing sample scored Ridge MAE 1,086 bikes/day versus 1,050 for the last-value baseline, so the CLI warns that Ridge lost. These are snapshot-specific backtests, not guarantees about future observations.
+- On the included public retail event sample (1760 holdout rows, 339 returns), threshold 0.50 yielded 4.1% recall and 51.9% precision; 0.25 yielded 32.4% recall and 39.9% precision. At 0.25, the holdout had 110 true positives and 166 false positives, and 33 of 164 latest-snapshot users crossed the threshold. These dataset-specific results show the threshold tradeoff; validate it against the cost of follow-up in your use case. Metrics only describe the supplied dataset, whether it is public or synthetic.
 - An anomaly flag is a review signal. It does not identify a cause, fraud, or a risk verdict.
 - A user-return score does not explain a person's intent and should not be used for sensitive decisions.
 - Queue predictions assume future arrivals and capacity are supplied. Real queue dynamics also depend on service-time variation, arrival timing, queue rules, breaks, and operational changes.

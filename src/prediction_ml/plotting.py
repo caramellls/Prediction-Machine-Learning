@@ -97,7 +97,11 @@ def plot_anomalies(results: pd.DataFrame, output_path: Path) -> Path:
     return output_path
 
 
-def plot_behavior_probabilities(predictions: pd.DataFrame, output_path: Path) -> Path:
+def plot_behavior_probabilities(
+    predictions: pd.DataFrame,
+    output_path: Path,
+    threshold: float = 0.25,
+) -> Path:
     """Save a histogram of latest-snapshot seven-day return estimates."""
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +114,12 @@ def plot_behavior_probabilities(predictions: pd.DataFrame, output_path: Path) ->
         color="#2563eb",
         edgecolor="white",
     )
-    axis.axvline(0.5, color="#f97316", linestyle="--", label="0.5 reference")
+    axis.axvline(
+        threshold,
+        color="#f97316",
+        linestyle="--",
+        label=f"Decision threshold ({threshold:.2f})",
+    )
     axis.set_title("Estimated seven-day user return probabilities")
     axis.set_xlabel("Estimated probability")
     axis.set_ylabel("Number of users")

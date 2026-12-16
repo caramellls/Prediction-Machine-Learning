@@ -96,6 +96,12 @@ def build_parser() -> argparse.ArgumentParser:
         "behavior", help="estimate seven-day user return from activity events"
     )
     behavior.add_argument("--input", required=True, type=Path, help="user event CSV")
+    behavior.add_argument(
+        "--threshold",
+        type=float,
+        default=0.25,
+        help="probability cutoff for classifying a likely return (default: 0.25)",
+    )
     behavior.add_argument("--output-dir", type=Path, default=Path("outputs/behavior"))
     queue = commands.add_parser(
         "queue", help="estimate queue wait from hourly arrivals and capacity"
@@ -120,22 +126,36 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "behavior":
             events = load_event_log(args.input)
-            predictions, metrics = run_behavior_prediction(events)
+            predictions, metrics = run_behavior_prediction(
+                events,
+                threshold=args.threshold,
+            )
             args.output_dir.mkdir(parents=True, exist_ok=True)
             predictions.to_csv(args.output_dir / "behavior_predictions.csv", index=False)
             with (args.output_dir / "metrics.json").open("w", encoding="utf-8") as file:
                 json.dump(metrics, file, indent=2)
                 file.write("\n")
-            plot_behavior_probabilities(predictions, args.output_dir / "behavior.png")
+            plot_behavior_probabilities(
+                predictions,
+                args.output_dir / "behavior.png",
+                threshold=args.threshold,
+            )
             print(
                 "Seven-day return scores created for "
                 f"{metrics['latest_snapshot_users']} users "
                 f"at {metrics['latest_snapshot_date']}."
             )
             print(
-                "Holdout F1: "
-                f"model={metrics['model']['f1']:.3f}, "
-                f"baseline={metrics['baseline']['f1']:.3f}"
+                f"Holdout at threshold {args.threshold:.2f}: "
+                f"precision={metrics['model']['precision']:.3f}, "
+                f"recall={metrics['model']['recall']:.3f}, "
+                f"F1={metrics['model']['f1']:.3f}; "
+                f"baseline F1={metrics['baseline']['f1']:.3f}"
+            )
+            print(
+                "Latest snapshot predictions above threshold: "
+                f"{metrics['latest_snapshot_predicted_returns']} of "
+                f"{metrics['latest_snapshot_users']} users"
             )
             print(f"Behavior results saved to: {args.output_dir.resolve()}")
             return 0

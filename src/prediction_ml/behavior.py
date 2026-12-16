@@ -149,8 +149,11 @@ def _positive_probability(model: object, features: pd.DataFrame) -> np.ndarray:
 def _classification_metrics(
     truth: np.ndarray,
     probabilities: np.ndarray,
+    threshold: float = 0.5,
 ) -> dict[str, float | int | None]:
-    predicted = probabilities >= 0.5
+    if not np.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("threshold must be between 0 and 1.")
+    predicted = probabilities >= threshold
     true_positive = int(np.sum(predicted & truth))
     false_positive = int(np.sum(predicted & ~truth))
     false_negative = int(np.sum(~predicted & truth))
@@ -167,13 +170,19 @@ def _classification_metrics(
         "true_positive": true_positive,
         "false_positive": false_positive,
         "false_negative": false_negative,
+        "predicted_positive": int(predicted.sum()),
+        "actual_positive": int(truth.sum()),
     }
 
 
 def run_behavior_prediction(
     events: pd.DataFrame,
+    *,
+    threshold: float = 0.25,
 ) -> tuple[pd.DataFrame, dict[str, object]]:
-    """Evaluate a time holdout, fit on all labels, and score the latest snapshot."""
+    """Evaluate a time holdout and score latest users at the selected cutoff."""
+    if not np.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("threshold must be between 0 and 1.")
     snapshots = build_user_snapshots(events)
     labelled = snapshots.loc[snapshots[TARGET_COLUMN].notna()].copy()
     dates = sorted(labelled["snapshot_date"].unique())
@@ -199,10 +208,12 @@ def run_behavior_prediction(
     model_metrics = _classification_metrics(
         y_holdout,
         _positive_probability(evaluation_model, x_holdout),
+        threshold,
     )
     baseline_metrics = _classification_metrics(
         y_holdout,
         _positive_probability(baseline, x_holdout),
+        threshold,
     )
 
     all_labels = labelled[TARGET_COLUMN].astype(int).to_numpy()
@@ -215,8 +226,13 @@ def run_behavior_prediction(
         final_model,
         current.loc[:, FEATURE_COLUMNS],
     )
+    current["predicted_return_7d"] = current["probability_return_7d"] >= threshold
     predictions = current.loc[
-        :, ["snapshot_date", "user_id", *FEATURE_COLUMNS, "probability_return_7d"]
+        :,
+        [
+            "snapshot_date", "user_id", *FEATURE_COLUMNS,
+            "probability_return_7d", "predicted_return_7d",
+        ],
     ].reset_index(drop=True)
     metrics: dict[str, object] = {
         "target": "At least one recorded activity in the next seven calendar days.",
@@ -228,12 +244,17 @@ def run_behavior_prediction(
         "holdout_start": holdout_start.date().isoformat(),
         "holdout_end": pd.Timestamp(holdout["snapshot_date"].max()).date().isoformat(),
         "holdout_return_rate": float(y_holdout.mean()),
+        "decision_threshold": threshold,
         "model": model_metrics,
         "baseline": baseline_metrics,
         "latest_snapshot_date": pd.Timestamp(latest_date).date().isoformat(),
         "latest_snapshot_users": int(len(predictions)),
+        "latest_snapshot_predicted_returns": int(current["predicted_return_7d"].sum()),
         "probability_note": "Estimated model scores; probabilities are not calibrated guarantees.",
-        "data_note": "Synthetic sample results are illustrative and do not establish performance on real users.",
+        "data_note": (
+            "Metrics describe only the supplied dataset and time holdout. Synthetic "
+            "examples do not establish performance on real users."
+        ),
     }
     return predictions, metrics
 
