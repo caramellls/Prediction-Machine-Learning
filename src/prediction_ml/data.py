@@ -5,7 +5,9 @@ from __future__ import annotations
 from math import isfinite, sin, tau
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
+from pandas.tseries.holiday import USFederalHolidayCalendar
 
 
 def read_tabular_file(path: Path) -> pd.DataFrame:
@@ -217,3 +219,59 @@ def write_anomaly_sample_csv(path: Path, days: int = 240) -> Path:
         }
     ).to_csv(path, index=False)
     return path
+
+
+def write_driver_forecast_samples(
+    history_path: Path,
+    future_features_path: Path,
+    *,
+    start: str = "2022-01-01",
+    historical_days: int = 1096,
+    future_days: int = 14,
+) -> tuple[Path, Path]:
+    """Write a deterministic illustrative demand history and archived forecast inputs."""
+    if historical_days < 59 or future_days < 1:
+        raise ValueError("At least 59 historical days and one future day are required.")
+    dates = pd.date_range(start, periods=historical_days + future_days, freq="D")
+    calendar = USFederalHolidayCalendar().holidays(
+        start=dates.min(), end=dates.max()
+    ).normalize()
+    is_holiday = dates.normalize().isin(calendar).astype(int)
+    day_of_year = dates.day_of_year.to_numpy(dtype=float)
+    annual_temperature = 15.0 + 11.0 * np.sin(2 * np.pi * (day_of_year - 80) / 365.25)
+    forecast_rng = np.random.default_rng(17)
+    temperature_forecast = annual_temperature + forecast_rng.normal(0, 2.2, len(dates))
+    actual_temperature = temperature_forecast + forecast_rng.normal(0, 2.5, len(dates))
+    weekend = dates.day_of_week.to_numpy() >= 5
+    seasonal_demand = 4300 + 700 * np.sin(2 * np.pi * (day_of_year - 90) / 365.25)
+    weekday_demand = np.where(weekend, -520.0, 260.0)
+    demand = (
+        seasonal_demand
+        + weekday_demand
+        + 72.0 * (actual_temperature - 15.0)
+        - 650.0 * is_holiday
+        + 0.12 * np.arange(len(dates))
+        + forecast_rng.normal(0, 65.0, len(dates))
+    )
+    history_path = Path(history_path)
+    future_features_path = Path(future_features_path)
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    future_features_path.parent.mkdir(parents=True, exist_ok=True)
+    history = pd.DataFrame(
+        {
+            "date": dates[:historical_days].strftime("%Y-%m-%d"),
+            "demand": np.maximum(demand[:historical_days], 0).round(0),
+            "weather_forecast_c": temperature_forecast[:historical_days].round(1),
+            "holiday": is_holiday[:historical_days],
+        }
+    )
+    future_features = pd.DataFrame(
+        {
+            "date": dates[historical_days:].strftime("%Y-%m-%d"),
+            "weather_forecast_c": temperature_forecast[historical_days:].round(1),
+            "holiday": is_holiday[historical_days:],
+        }
+    )
+    history.to_csv(history_path, index=False)
+    future_features.to_csv(future_features_path, index=False)
+    return history_path, future_features_path

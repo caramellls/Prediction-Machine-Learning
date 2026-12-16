@@ -63,7 +63,7 @@ Equivalent examples are included as `data/input_formats/sample_demand.json` and 
 prediction-ml forecast --input PATH [--date-column NAME] [--target-column NAME] [--horizon DAYS] [--feature-columns COLS --future-features PATH] [--allow-negative] [--save-model PATH | --load-model PATH] [--output-dir DIR]
 ```
 
-Input: one row per calendar day with `date,demand` (or your chosen target column). Ridge predicts the next daily change using lagged values, 1/2/3/7-day changes, distance from 7/28-day averages, and day of week, then adds that change to the latest value. Demand is constrained to zero by default; pass `--allow-negative` for targets such as temperatures or prices that can fall below zero.
+Input: one row per calendar day with `date,demand` (or your chosen target column). Ridge predicts the next daily change using lagged values, 1/2/3/7-day changes, distance from 7/28-day averages, weekday, and annual calendar features (day of year, month, and a year-end holiday period), then adds that change to the latest value. Demand is constrained to zero by default; pass `--allow-negative` for targets such as temperatures or prices that can fall below zero. Annual features can represent recurring seasonality, but need multiple years of representative history to learn it; the 59-day minimum only makes a short backtest possible and is not enough to establish annual patterns.
 
 The default forecast horizon is 7 days. Rolling-origin evaluation uses up to 8 time-ordered folds (at least 3 when the data is shorter) and compares Ridge with last-week and last-value baselines. `metrics.json` includes MAE and WAPE percentage for each. The CLI warns when Ridge loses to the best baseline. At least 59 daily observations are required for the default horizon and three folds.
 
@@ -88,7 +88,7 @@ Save a trained model for reuse and load it later with the same target and featur
 .\.venv\Scripts\prediction-ml.exe forecast --input data\history.csv --load-model outputs\demand_model.joblib
 ```
 
-Loaded artifacts skip fitting and use the validation metrics saved with that model. Those metrics refer to the data and horizon saved in the artifact (`evaluation_end` and `evaluation_horizon`). Only load joblib files you trust.
+Loaded artifacts skip fitting and use the validation metrics saved with that model. Those metrics refer to the data and horizon saved in the artifact (`evaluation_end` and `evaluation_horizon`). Artifacts created before annual calendar features were added use an older schema and must be retrained. Only load joblib files you trust.
 
 ### Demand anomaly detection
 
@@ -138,6 +138,21 @@ Outputs: `pricing_recommendations.csv`, `metrics.json`, and `pricing.png`.
 
 The `data/` directory contains deterministic synthetic examples for all five commands, alternate input-format examples in `data/input_formats/`, longer synthetic datasets in `data/extended/`, and three public real-world datasets. The anomaly sample includes injected labels. The synthetic user-event sample contains pseudonymous IDs. Queue and pricing samples include blank target values for future schedules. Synthetic files do not record real users, sales, or service operations.
 
+### Archived weather forecast example
+
+`data/sample_demand_with_forecast_drivers.csv` contains three years of synthetic daily demand, a weather forecast value recorded for each date, and an illustrative holiday flag. `data/sample_future_forecast_drivers.csv` contains the corresponding 14-day feature scenario after the historical end date. The weather values are generated forecast-like inputs, not observed future weather or a real forecast service response. The calendar flag is an illustrative U.S. federal holiday schedule, not an Indonesian holiday calendar. Their role is to demonstrate a leakage-aware time-series backtest: each historical holdout fold uses the feature values for its forecast dates as if those archived forecasts were available then.
+
+```powershell
+.\.venv\Scripts\prediction-ml.exe forecast `
+  --input data\sample_demand_with_forecast_drivers.csv `
+  --feature-columns weather_forecast_c,holiday `
+  --future-features data\sample_future_forecast_drivers.csv `
+  --horizon 14 `
+  --output-dir outputs\driver-example
+```
+
+For the command above, the 8-fold 14-day backtest scored MAE 238.15 with annual calendar features alone and MAE 194.04 when adding the archived weather forecast and holiday columns (about 18.5% lower). A separate 7-day comparison scored 251.08 without drivers and 196.56 with them (about 21.7% lower). Each comparison uses the same dates and folds on both sides. This controlled example demonstrates that known drivers can help when they carry signal; it is not evidence that weather will improve a real business forecast.
+
 Try the adapted real-world data with:
 
 ```powershell
@@ -159,7 +174,7 @@ Extended synthetic examples cover two years of demand/pricing, one year of user 
 
 - Each model uses a time-ordered historical holdout rather than a random row split.
 - Compare model metrics with the baseline included for that task; lower error is not guaranteed on new data.
-- Measured examples with the 7-day horizon and 8 rolling folds: the included Jakarta temperature snapshot scored Ridge MAE 0.67°C, last-value MAE 0.84°C, and seasonal MAE 1.01°C. The included bike-sharing sample scored Ridge MAE 1,086 bikes/day versus 1,050 for the last-value baseline, so the CLI warns that Ridge lost. These are snapshot-specific backtests, not guarantees about future observations.
+- Measured examples with the 7-day horizon and 8 rolling folds after annual calendar features were added: the included Jakarta temperature snapshot scored Ridge MAE 0.64°C, last-value MAE 0.84°C, and seasonal MAE 1.01°C. The included bike-sharing sample scored Ridge MAE 1,054 bikes/day versus 1,050 for the last-value baseline, so Ridge still loses to that simple comparison. These are snapshot-specific backtests, not guarantees about future observations.
 - On the included public retail event sample (1760 holdout rows, 339 returns), threshold 0.50 yielded 4.1% recall and 51.9% precision; 0.25 yielded 32.4% recall and 39.9% precision. At 0.25, the holdout had 110 true positives and 166 false positives, and 33 of 164 latest-snapshot users crossed the threshold. These dataset-specific results show the threshold tradeoff; validate it against the cost of follow-up in your use case. Metrics only describe the supplied dataset, whether it is public or synthetic.
 - An anomaly flag is a review signal. It does not identify a cause, fraud, or a risk verdict.
 - A user-return score does not explain a person's intent and should not be used for sensitive decisions.
@@ -176,7 +191,11 @@ python -m pip install -e ".[web]"
 streamlit run src/prediction_ml/streamlit_app.py
 ```
 
-Upload a historical file, choose its date and target columns, optionally upload future-known features, and review the forecast with the recent observed history and backtest comparison. The app clears prior results when the input or forecast settings change and shows a plain-language error when it cannot run. Uploaded source data is processed through temporary files on the machine running the app; model artifacts, forecast results, and the audit log are written under `outputs/streamlit/` on that machine. If the app is hosted, uploads reach that server.
+Upload a historical file, choose its date and target columns, optionally upload future-known features, and review the forecast with the recent observed history, backtest comparison, and an indicative 80% range derived from lead-specific holdout errors. The range is descriptive and is not a coverage guarantee; the app shows how many historical errors support each range. The app labels the forecast **Layak jadi patokan awal** only when Ridge beats both simple baselines on MAE and there are at least five rolling holdout periods. Otherwise it says **Jangan diandalkan**. That status is a historical comparison, not a promise of future accuracy.
+
+For stock planning, explicitly mark the target as demand measured in units and enter both shortage cost and excess cost per unit. The suggested quantity uses the empirical error distribution and the cost ratio (shortage / [shortage + excess]); no fixed percentage is assumed. This is an operational scenario estimate, not an automatic ordering decision. The app clears prior results when the input or forecast settings change and shows a plain-language error when it cannot run. Uploaded source data is processed through temporary files on the machine running the app; model artifacts, forecast results, and the audit log are written under `outputs/streamlit/` on that machine. If the app is hosted, uploads reach that server.
+
+To validate a recorded forecast after its date has passed, open **Cocokkan ramalan lama dengan data aktual**, upload a file with dates and actual values, select the matching target column, and choose **Hitung error ramalan lama**. The app matches those dates against `outputs/streamlit/prediction_log.csv`, fills in actual values and absolute errors, and shows the matched rows. Keep the same log file to continue the history.
 
 Do not upload direct identifiers such as names, phone numbers, or email addresses; replace them with random IDs first. Do not use forecasts to rate an individual's performance or eligibility, including customers or employees. The model cannot anticipate events such as a large promotion, Eid, or year-end holidays unless those events and their future values are represented in the provided data. Without those inputs, it extrapolates historical patterns only.
 

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import tempfile
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -16,6 +17,8 @@ from prediction_ml.cli import main as run_cli
 from prediction_ml.data import load_daily_series
 from prediction_ml.evaluation import MIN_SPLITS
 from prediction_ml.model import MIN_TRAINING_ROWS
+from prediction_ml.prediction_log import reconcile_predictions
+from prediction_ml.uncertainty import add_forecast_ranges
 
 
 SUPPORTED_SUFFIXES = [".csv", ".tsv", ".tab", ".json", ".jsonl", ".ndjson", ".xlsx"]
@@ -24,6 +27,7 @@ RESULT_STATE_KEYS = (
     "forecast_frame",
     "forecast_history",
     "forecast_metrics",
+    "forecast_decision_costs",
     "forecast_result_signature",
 )
 
@@ -98,6 +102,8 @@ def _column_label(name: str) -> str:
         "date": "Tanggal",
         "demand": "Permintaan",
         "temperature_c": "Suhu (°C)",
+        "weather_forecast_c": "Prakiraan suhu (°C)",
+        "customer_id": "ID pelanggan",
         "price": "Harga",
         "units_sold": "Jumlah terjual",
         "unit_cost": "Biaya per unit",
@@ -118,6 +124,26 @@ def _baseline_label(name: str) -> str:
     }.get(name, "tebakan sederhana")
 
 
+def _actuals_from_frame(
+    frame: pd.DataFrame,
+    date_column: str,
+    target_column: str,
+) -> pd.Series:
+    missing = [name for name in (date_column, target_column) if name not in frame.columns]
+    if missing:
+        raise ValueError("File tidak memiliki kolom tanggal atau nilai yang dipilih.")
+    dates = pd.to_datetime(frame[date_column], errors="coerce", utc=True)
+    values = pd.to_numeric(frame[target_column], errors="coerce")
+    if dates.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all():
+        raise ValueError("Tanggal dan nilai aktual harus terisi dengan format yang benar.")
+    index = pd.DatetimeIndex(dates.dt.tz_convert(None).dt.normalize())
+    if index.has_duplicates:
+        raise ValueError("File aktual memiliki tanggal yang berulang.")
+    return pd.Series(
+        values.to_numpy(dtype=float), index=index, name=target_column
+    ).sort_index()
+
+
 def _forecast_chart_data(
     history: pd.Series,
     forecast_frame: pd.DataFrame,
@@ -134,6 +160,12 @@ def _forecast_chart_data(
             "Prediksi": [None] * (len(recent_history) - 1)
             + [float(recent_history.iloc[-1])]
             + forecast_frame["forecast"].astype(float).tolist(),
+            "Batas bawah": [None] * (len(recent_history) - 1)
+            + [float(recent_history.iloc[-1])]
+            + forecast_frame["lower_80"].astype(float).tolist(),
+            "Batas atas": [None] * (len(recent_history) - 1)
+            + [float(recent_history.iloc[-1])]
+            + forecast_frame["upper_80"].astype(float).tolist(),
         }
     )
     return chart
@@ -141,7 +173,13 @@ def _forecast_chart_data(
 
 def _chart_spec(chart_data: pd.DataFrame, value_label: str) -> dict[str, object]:
     values = pd.concat(
-        [chart_data["Data aktual"], chart_data["Prediksi"]], ignore_index=True
+        [
+            chart_data["Data aktual"],
+            chart_data["Prediksi"],
+            chart_data["Batas bawah"],
+            chart_data["Batas atas"],
+        ],
+        ignore_index=True,
     ).dropna()
     low = float(values.min())
     high = float(values.max())
@@ -182,6 +220,22 @@ def _chart_spec(chart_data: pd.DataFrame, value_label: str) -> dict[str, object]
                 "showSymbol": True,
                 "symbolSize": 7,
             },
+            {
+                "type": "line",
+                "name": "Batas bawah rentang",
+                "encode": {"x": "Tanggal", "y": "Batas bawah"},
+                "connectNulls": False,
+                "showSymbol": False,
+                "lineStyle": {"type": "dashed", "width": 1},
+            },
+            {
+                "type": "line",
+                "name": "Batas atas rentang",
+                "encode": {"x": "Tanggal", "y": "Batas atas"},
+                "connectNulls": False,
+                "showSymbol": False,
+                "lineStyle": {"type": "dashed", "width": 1},
+            },
         ],
     }
 
@@ -190,16 +244,32 @@ def _display_forecast_results() -> None:
     forecast_frame = st.session_state["forecast_frame"]
     history = st.session_state["forecast_history"]
     metrics = st.session_state["forecast_metrics"]
+    eligible = metrics.get("forecast_eligibility") == "layak_jadi_patokan_awal"
 
     st.subheader("Hasil prediksi")
-    if not metrics["model_beats_baselines"]:
+    if not eligible:
+        if metrics.get("evaluation_folds", 0) < 5:
+            warning = (
+                f"Uji hanya menggunakan {metrics.get('evaluation_folds', 0)} periode. "
+                "Buktinya masih terbatas; jangan mengandalkan hasil ini."
+            )
+        else:
+            warning = (
+                "Dalam uji pada data lama, model ini lebih meleset daripada tebakan "
+                f"sederhana ({_baseline_label(metrics['best_baseline'])}). "
+                "Jangan mengandalkan hasil ini."
+            )
         st.warning(
-            "Dalam uji pada data lama, model ini lebih meleset daripada tebakan "
-            f"sederhana ({_baseline_label(metrics['best_baseline'])}). "
-            "Gunakan hasilnya dengan hati-hati."
+            warning
         )
 
     with st.container(horizontal=True):
+        eligibility = (
+            "Layak jadi patokan awal"
+            if eligible
+            else "Jangan diandalkan"
+        )
+        st.metric("Kelayakan pada uji historis", eligibility)
         st.metric("Rata-rata meleset model", _number_label(metrics["model_mae"]))
         st.metric(
             "Rata-rata meleset pembanding",
@@ -210,7 +280,18 @@ def _display_forecast_results() -> None:
 
     st.caption(
         "Ukuran meleset dihitung dari pengujian pada bagian data historis. "
-        "Angka ini bukan jaminan hasil di masa depan."
+        "Status hanya membandingkan error uji dengan tebakan sederhana; bukan jaminan "
+        "hasil masa depan atau persetujuan untuk keputusan otomatis."
+    )
+    st.caption(
+        "Rentang indikatif 80% dihitung dari selisih pada pengujian historis "
+        "per jarak hari. "
+        "Ini bukan jaminan bahwa nilai aktual akan berada di dalam rentang."
+    )
+    sample_count = forecast_frame["backtest_error_samples"]
+    st.caption(
+        f"Rentang tiap tanggal memakai {int(sample_count.min())}–"
+        f"{int(sample_count.max())} contoh error historis."
     )
     history_window = st.selectbox(
         "Rentang grafik (hari)",
@@ -219,7 +300,9 @@ def _display_forecast_results() -> None:
         format_func=lambda days: f"{days} hari terakhir",
         key="history_window",
     )
-    chart_data = _forecast_chart_data(history, forecast_frame, history_window=history_window)
+    chart_data = _forecast_chart_data(
+        history, forecast_frame, history_window=history_window
+    )
     st.echarts_chart(
         _chart_spec(chart_data, _column_label(str(history.name or "Nilai"))),
         height=380,
@@ -229,10 +312,25 @@ def _display_forecast_results() -> None:
     display_frame = forecast_frame.copy()
     display_frame["date"] = pd.to_datetime(display_frame["date"]).dt.strftime("%d/%m/%Y")
     display_frame["forecast"] = display_frame["forecast"].map(_number_label)
+    display_frame["rentang_80"] = display_frame.apply(
+        lambda row: f"{_number_label(row['lower_80'])}–{_number_label(row['upper_80'])}",
+        axis=1,
+    )
+    display_columns = ["date", "forecast", "rentang_80"]
+    if "recommended_quantity" in display_frame:
+        display_frame["recommended_quantity"] = display_frame["recommended_quantity"].map(_number_label)
+        display_columns.append("recommended_quantity")
+        st.caption(
+            "Jumlah stok dihitung dari perbandingan biaya kekurangan dan kelebihan "
+            "serta sebaran error uji historis untuk jarak hari tersebut."
+        )
+    display_frame = display_frame.loc[:, display_columns]
     display_frame = display_frame.rename(
         columns={
             "date": "Tanggal",
             "forecast": f"Perkiraan: {_column_label(str(history.name or 'Nilai'))}",
+            "rentang_80": "Rentang indikatif (80%)",
+            "recommended_quantity": "Jumlah disarankan berdasar biaya",
         }
     )
     st.dataframe(
@@ -272,6 +370,75 @@ history_upload = st.file_uploader(
     type=[suffix.removeprefix(".") for suffix in SUPPORTED_SUFFIXES],
     key="history_upload",
 )
+
+with st.expander("Cocokkan ramalan lama dengan data aktual"):
+    actual_upload = st.file_uploader(
+        "File data aktual",
+        type=[suffix.removeprefix(".") for suffix in SUPPORTED_SUFFIXES],
+        key="actual_upload",
+        help="Unggah tanggal dan nilai aktual yang sudah terjadi untuk memeriksa ramalan tercatat.",
+    )
+    validation_log = OUTPUT_DIR / "prediction_log.csv"
+    if actual_upload is None:
+        st.caption("Unggah file aktual untuk menghitung error ramalan sebelumnya.")
+    else:
+        try:
+            actual_frame = _read_upload(actual_upload)
+            if actual_frame.empty:
+                st.error("File aktual kosong.")
+            else:
+                actual_columns = list(actual_frame.columns)
+                actual_date = st.selectbox(
+                    "Kolom tanggal aktual", actual_columns, key="actual_date_column", format_func=_column_label
+                )
+                actual_numeric = [
+                    name for name in actual_columns
+                    if name != actual_date and pd.api.types.is_numeric_dtype(actual_frame[name])
+                ]
+                if not actual_numeric:
+                    st.error("File aktual perlu memiliki kolom nilai angka.")
+                else:
+                    actual_target = st.selectbox(
+                        "Kolom nilai aktual", actual_numeric,
+                        key="actual_target_column", format_func=_column_label,
+                    )
+                    if st.button("Hitung error ramalan lama", key="reconcile_predictions"):
+                        try:
+                            actual_series = _actuals_from_frame(actual_frame, actual_date, actual_target)
+                            matched_count = reconcile_predictions(
+                                validation_log, actual_series, target_column=actual_target
+                            )
+                            if matched_count == 0:
+                                st.info("Belum ada ramalan tertunda untuk tanggal dan kolom tersebut.")
+                            else:
+                                log_frame = pd.read_csv(validation_log)
+                                actual_dates = set(actual_series.index.strftime("%Y-%m-%d"))
+                                matched = log_frame.loc[
+                                    (log_frame["target_column"] == actual_target)
+                                    & log_frame["forecast_date"].isin(actual_dates)
+                                    & (log_frame["status"] == "validated")
+                                ].copy()
+                                matched["absolute_error"] = pd.to_numeric(matched["absolute_error"])
+                                st.success(f"{matched_count} nilai ramalan sudah dicocokkan dengan data aktual.")
+                                st.metric("Rata-rata meleset", _number_label(matched["absolute_error"].mean()))
+                                matched = matched.rename(
+                                    columns={
+                                        "forecast_date": "Tanggal",
+                                        "prediction": "Ramalan",
+                                        "actual": "Aktual",
+                                        "absolute_error": "Meleset",
+                                    }
+                                )
+                                st.dataframe(
+                                    matched[["Tanggal", "Ramalan", "Aktual", "Meleset"]],
+                                    hide_index=True,
+                                    alt="Perbandingan ramalan tersimpan dengan nilai aktual",
+                                )
+                        except (OSError, ValueError, pd.errors.ParserError) as error:
+                            st.error(str(error))
+        except (ValueError, OSError, pd.errors.ParserError, pd.errors.EmptyDataError):
+            st.error("File aktual tidak bisa dibaca. Periksa format dan isinya.")
+
 upload_signature = _upload_signature(history_upload)
 if upload_signature != st.session_state.get("history_upload_signature"):
     _clear_results()
@@ -340,6 +507,34 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
     horizon = int(st.number_input("Jumlah hari prediksi", min_value=1, max_value=90, value=7))
     allow_negative = st.checkbox("Izinkan nilai negatif", value=False)
     save_model = st.checkbox("Simpan model lokal", value=True)
+use_stock_decision = st.checkbox(
+    "Gunakan untuk perencanaan stok (target adalah jumlah permintaan dalam unit)",
+    value=False,
+    help="Aktifkan hanya untuk jumlah unit yang bisa kehabisan atau tersisa.",
+)
+if use_stock_decision:
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        shortage_cost = float(
+            st.number_input(
+                "Biaya kekurangan per unit",
+                min_value=0.0,
+                value=0.0,
+                step=1000.0,
+                help="Gunakan satuan biaya yang sama untuk kedua kolom.",
+            )
+        )
+        excess_cost = float(
+            st.number_input(
+                "Biaya kelebihan per unit",
+                min_value=0.0,
+                value=0.0,
+                step=1000.0,
+                help="Biaya per unit untuk stok yang tersisa setelah periode tersebut.",
+            )
+        )
+else:
+    shortage_cost = 0.0
+    excess_cost = 0.0
 
 st.subheader("Pratinjau data")
 preview_frame = history_frame.head(10).copy()
@@ -360,6 +555,9 @@ run_signature = sha256(
             "feature_columns": feature_columns,
             "future_features": future_signature,
             "allow_negative": allow_negative,
+            "shortage_cost": shortage_cost,
+            "excess_cost": excess_cost,
+            "use_stock_decision": use_stock_decision,
         },
         sort_keys=True,
     ).encode("utf-8")
@@ -370,10 +568,16 @@ if (
 ):
     _clear_results()
 
+if use_stock_decision and (shortage_cost <= 0 or excess_cost <= 0):
+    st.warning("Isi kedua biaya per unit dengan nilai di atas nol untuk mengaktifkan rekomendasi jumlah stok.")
+
 if st.button(
     "Buat prediksi",
     type="primary",
-    disabled=bool(feature_columns and future_upload is None),
+    disabled=bool(
+        (feature_columns and future_upload is None)
+        or (use_stock_decision and (shortage_cost <= 0 or excess_cost <= 0))
+    ),
 ):
     _clear_results()
     minimum_rows = _minimum_daily_rows(horizon)
@@ -416,6 +620,24 @@ if st.button(
                 st.error(_friendly_error(error_message, horizon))
             else:
                 forecast_frame = pd.read_csv(OUTPUT_DIR / "forecast.csv", parse_dates=["date"])
+                backtest = pd.read_csv(
+                    OUTPUT_DIR / "backtest_predictions.csv", parse_dates=["date", "train_end"]
+                )
+                if shortage_cost > 0 and excess_cost > 0:
+                    ranged = add_forecast_ranges(
+                        forecast_frame.set_index("date")["forecast"],
+                        backtest,
+                        enforce_non_negative=not allow_negative,
+                        shortage_cost=shortage_cost,
+                        excess_cost=excess_cost,
+                    )
+                else:
+                    ranged = add_forecast_ranges(
+                        forecast_frame.set_index("date")["forecast"],
+                        backtest,
+                        enforce_non_negative=not allow_negative,
+                    )
+                forecast_frame = ranged
                 history = load_daily_series(
                     input_path,
                     date_column,
@@ -426,6 +648,10 @@ if st.button(
                 st.session_state["forecast_frame"] = forecast_frame
                 st.session_state["forecast_history"] = history
                 st.session_state["forecast_metrics"] = metrics
+                st.session_state["forecast_decision_costs"] = {
+                    "shortage_cost": shortage_cost,
+                    "excess_cost": excess_cost,
+                }
                 st.session_state["forecast_result_signature"] = run_signature
     except (OSError, ValueError, pd.errors.ParserError) as error:
         st.error(_friendly_error(str(error), horizon))

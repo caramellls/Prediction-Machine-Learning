@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 from sklearn.metrics import mean_absolute_error
 
+from prediction_ml.data import load_daily_data, write_driver_forecast_samples
 from prediction_ml.evaluation import evaluate_forecast
 
 
@@ -59,3 +60,18 @@ def test_evaluate_forecast_uses_fewer_folds_when_history_is_shorter():
 def test_evaluate_forecast_requires_a_positive_integer_horizon():
     with pytest.raises(ValueError, match="positive integer"):
         evaluate_forecast(daily_series(), horizon=0)
+
+
+def test_archived_weather_forecast_and_holiday_features_lower_sample_error(tmp_path):
+    history_path, _ = write_driver_forecast_samples(
+        tmp_path / "history.csv", tmp_path / "future.csv"
+    )
+    series, drivers = load_daily_data(
+        history_path,
+        feature_columns=["weather_forecast_c", "holiday"],
+    )
+
+    without_drivers = evaluate_forecast(series, horizon=7)
+    with_drivers = evaluate_forecast(series, horizon=7, exogenous=drivers)
+
+    assert with_drivers.model_mae < without_drivers.model_mae

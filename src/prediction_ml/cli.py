@@ -44,6 +44,11 @@ def _evaluation_metrics(result, horizon: int) -> dict[str, object]:
         "last_value_wape_percent": result.last_value_wape_percent,
         "best_baseline": result.best_baseline_name,
         "model_beats_baselines": result.model_beats_baselines,
+        "forecast_eligibility": (
+            "layak_jadi_patokan_awal"
+            if result.model_beats_baselines and result.split_count >= 5
+            else "jangan_diandalkan"
+        ),
         "evaluation_folds": result.split_count,
         "evaluation_end": str(pd.Timestamp(result.fold_predictions["date"].max()).date()),
         "evaluation_horizon": horizon,

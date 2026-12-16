@@ -11,12 +11,12 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from prediction_ml.features import make_next_features, make_supervised_frame
+from prediction_ml.features import BASE_FEATURE_COLUMNS, make_next_features, make_supervised_frame
 
 
 MIN_TRAINING_ROWS = 10
 MODEL_NAME = "ridge-daily-change"
-MODEL_FORMAT_VERSION = 1
+MODEL_FORMAT_VERSION = 2
 
 
 def fit_model(features: pd.DataFrame, target_change: pd.Series) -> Any:
@@ -66,11 +66,7 @@ def forecast_with_model(
             raise ValueError("Future feature data cannot contain blank values.")
 
     has_exogenous_features = expected_columns is not None and any(
-        name not in {
-            "lag_1", "lag_7", "lag_14", "lag_28",
-            "change_1", "change_2", "change_3", "change_7",
-            "distance_from_mean_7", "distance_from_mean_28", "day_of_week",
-        }
+        name not in BASE_FEATURE_COLUMNS
         for name in expected_columns
     )
     if has_exogenous_features and future_exogenous is None:
@@ -78,11 +74,7 @@ def forecast_with_model(
             "This model requires known future feature values for every forecast date."
         )
     if future_exogenous is not None and expected_columns is not None:
-        base_names = {
-            "lag_1", "lag_7", "lag_14", "lag_28",
-            "change_1", "change_2", "change_3", "change_7",
-            "distance_from_mean_7", "distance_from_mean_28", "day_of_week",
-        }
+        base_names = set(BASE_FEATURE_COLUMNS)
         required_external = [name for name in expected_columns if name not in base_names]
         if list(future_exogenous.columns) != required_external:
             raise ValueError(

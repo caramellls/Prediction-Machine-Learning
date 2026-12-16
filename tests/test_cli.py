@@ -31,6 +31,11 @@ def test_cli_writes_forecast_metrics_chart_and_audit(tmp_path, capsys):
     assert metrics["last_value_mae"] >= 0
     assert metrics["model_wape_percent"] >= 0
     assert metrics["evaluation_folds"] == 8
+    assert metrics["forecast_eligibility"] == (
+        "layak_jadi_patokan_awal"
+        if metrics["model_beats_baselines"] and metrics["evaluation_folds"] >= 5
+        else "jangan_diandalkan"
+    )
     assert "Rolling holdout MAE" in capsys.readouterr().out
     audit = pd.read_csv(output_dir / "prediction_log.csv")
     assert len(audit) == 5
