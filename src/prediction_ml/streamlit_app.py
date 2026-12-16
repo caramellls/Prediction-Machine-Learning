@@ -88,8 +88,27 @@ def _friendly_error(message: str, horizon: int) -> str:
     return "Prediksi belum bisa dibuat. Periksa format file, kolom tanggal dan nilai, serta kelengkapan datanya."
 
 
-def _number_label(value: float) -> str:
-    return f"{value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+def _number_label(value: float, decimals: int = 1) -> str:
+    formatted = f"{value:,.{decimals}f}"
+    return formatted.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _column_label(name: str) -> str:
+    known_labels = {
+        "date": "Tanggal",
+        "demand": "Permintaan",
+        "temperature_c": "Suhu (°C)",
+        "price": "Harga",
+        "units_sold": "Jumlah terjual",
+        "unit_cost": "Biaya per unit",
+        "promotion": "Promo",
+        "holiday": "Hari libur",
+        "workingday": "Hari kerja",
+        "stock": "Stok",
+    }
+    if name.lower() in known_labels:
+        return known_labels[name.lower()]
+    return " ".join(part.capitalize() for part in name.replace("-", "_").split("_"))
 
 
 def _baseline_label(name: str) -> str:
@@ -132,7 +151,6 @@ def _chart_spec(chart_data: pd.DataFrame, value_label: str) -> dict[str, object]
         padding = max(abs(low) * 0.05, 1.0)
     return {
         "legend": {"top": 8},
-        "tooltip": {"trigger": "axis"},
         "grid": {"left": 60, "right": 24, "bottom": 70, "containLabel": True},
         "dataset": {"source": chart_data},
         "xAxis": {
@@ -145,7 +163,9 @@ def _chart_spec(chart_data: pd.DataFrame, value_label: str) -> dict[str, object]
             "min": low - padding,
             "max": high + padding,
             "scale": True,
+            "axisLabel": {"formatter": "%.1f"},
         },
+        "tooltip": {"trigger": "axis", "valueFormatter": "%.1f"},
         "series": [
             {
                 "type": "line",
@@ -186,23 +206,35 @@ def _display_forecast_results() -> None:
             _number_label(metrics[f"{metrics['best_baseline']}_mae"]),
             help=f"Pembanding sederhana terbaik: {_baseline_label(metrics['best_baseline'])}.",
         )
-        st.metric("Meleset relatif", f"{metrics['model_wape_percent']:.2f}%")
+        st.metric("Meleset relatif", f"{_number_label(metrics['model_wape_percent'], 2)}%")
 
     st.caption(
         "Ukuran meleset dihitung dari pengujian pada bagian data historis. "
         "Angka ini bukan jaminan hasil di masa depan."
     )
-    chart_data = _forecast_chart_data(history, forecast_frame)
-    st.caption("Grafik menampilkan maksimal 120 hari terakhir dan tanggal prediksi.")
+    history_window = st.selectbox(
+        "Rentang grafik (hari)",
+        [30, 60, 120],
+        index=1,
+        format_func=lambda days: f"{days} hari terakhir",
+        key="history_window",
+    )
+    chart_data = _forecast_chart_data(history, forecast_frame, history_window=history_window)
     st.echarts_chart(
-        _chart_spec(chart_data, str(history.name or "Nilai")),
+        _chart_spec(chart_data, _column_label(str(history.name or "Nilai"))),
         height=380,
         alt="Data aktual harian diikuti nilai prediksi untuk tanggal berikutnya",
     )
 
     display_frame = forecast_frame.copy()
     display_frame["date"] = pd.to_datetime(display_frame["date"]).dt.strftime("%d/%m/%Y")
-    display_frame = display_frame.rename(columns={"date": "Tanggal", "forecast": "Prediksi"})
+    display_frame["forecast"] = display_frame["forecast"].map(_number_label)
+    display_frame = display_frame.rename(
+        columns={
+            "date": "Tanggal",
+            "forecast": f"Perkiraan: {_column_label(str(history.name or 'Nilai'))}",
+        }
+    )
     st.dataframe(
         display_frame,
         hide_index=True,
@@ -219,17 +251,21 @@ def _display_forecast_results() -> None:
 st.set_page_config(page_title="Prediksi harian", page_icon="📈", layout="wide")
 st.title("Prediksi harian")
 st.caption("Unggah data harian untuk melihat perkiraan dan hasil pengujiannya.")
-st.info(
-    "Privasi: file diproses oleh komputer atau server tempat aplikasi ini berjalan. "
-    "Jika aplikasi di-host, file dikirim ke server tersebut. Hasil dan log disimpan "
-    "di outputs/streamlit pada mesin server. Jangan unggah nama, nomor HP, atau email; ganti dengan ID acak. "
-    "Project ini bukan untuk menilai kinerja atau kelayakan orang, termasuk pelanggan dan karyawan."
-)
-st.warning(
-    "Promo besar, Lebaran, atau libur akhir tahun tidak otomatis diketahui model. "
-    "Tanpa data kejadian atau faktor tambahan yang diketahui untuk tanggal mendatang, "
-    "model hanya mengandalkan pola historis."
-)
+st.info("Jaga data pribadi. Prediksi ini bukan alat untuk menilai orang.")
+with st.expander("Privasi dan batas penggunaan"):
+    st.write(
+        "File diproses oleh komputer atau server tempat aplikasi berjalan. Jika aplikasi "
+        "di-host, file dikirim ke server tersebut. Ganti nama, nomor HP, dan email "
+        "dengan ID acak sebelum mengunggah. Jangan gunakan hasil untuk menilai kinerja "
+        "atau kelayakan pelanggan maupun karyawan."
+    )
+st.warning("Peristiwa besar tidak otomatis diketahui model.")
+with st.expander("Bagaimana promo dan hari libur memengaruhi prediksi?"):
+    st.write(
+        "Promo besar, Lebaran, dan libur akhir tahun hanya bisa dipertimbangkan jika "
+        "informasinya ada pada data dan nilainya untuk tanggal mendatang diketahui atau "
+        "diperkirakan. Tanpa faktor tersebut, model hanya mengikuti pola historis."
+    )
 
 history_upload = st.file_uploader(
     "File data historis",
@@ -261,7 +297,9 @@ if history_frame.empty:
     st.stop()
 
 columns = list(history_frame.columns)
-date_column = st.selectbox("Kolom tanggal", columns, index=0)
+date_column = st.selectbox(
+    "Kolom tanggal", columns, index=0, format_func=_column_label
+)
 numeric_columns = [
     name
     for name in columns
@@ -271,16 +309,23 @@ if not numeric_columns:
     _clear_results()
     st.error("File perlu memiliki kolom angka yang bisa diprediksi.")
     st.stop()
-target_column = st.selectbox("Nilai yang ingin diprediksi", numeric_columns)
-feature_candidates = [name for name in numeric_columns if name != target_column]
-feature_columns = st.multiselect(
-    "Faktor tambahan yang diketahui",
-    feature_candidates,
-    help=(
-        "Contohnya promo, stok, atau tanda hari libur. Untuk faktor yang dipilih, "
-        "nilai setiap tanggal prediksi perlu tersedia di file kedua."
-    ),
+target_column = st.selectbox(
+    "Nilai yang ingin diprediksi", numeric_columns, format_func=_column_label
 )
+feature_candidates = [name for name in numeric_columns if name != target_column]
+if feature_candidates:
+    feature_columns = st.multiselect(
+        "Faktor tambahan yang diketahui",
+        feature_candidates,
+        format_func=_column_label,
+        help=(
+            "Contohnya promo, stok, atau tanda hari libur. Untuk faktor yang dipilih, "
+            "nilai setiap tanggal prediksi perlu tersedia di file kedua."
+        ),
+    )
+else:
+    feature_columns = []
+    st.caption("Tidak ada kolom faktor tambahan pada file ini.")
 future_upload = None
 if feature_columns:
     future_upload = st.file_uploader(
@@ -301,6 +346,7 @@ preview_frame = history_frame.head(10).copy()
 preview_dates = pd.to_datetime(preview_frame[date_column], errors="coerce")
 if preview_dates.notna().all():
     preview_frame[date_column] = preview_dates.dt.strftime("%d/%m/%Y")
+preview_frame = preview_frame.rename(columns={name: _column_label(str(name)) for name in preview_frame.columns})
 st.dataframe(preview_frame, hide_index=True, alt="Sepuluh baris pertama dari file data")
 
 future_signature = _upload_signature(future_upload)

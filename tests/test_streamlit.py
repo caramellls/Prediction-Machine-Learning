@@ -19,6 +19,7 @@ def test_streamlit_upload_app_renders_without_user_file():
     assert not app.exception
     assert app.title[0].value == "Prediksi harian"
     assert any("File data historis" in item.label for item in app.file_uploader)
+    assert any("Privasi dan batas penggunaan" in item.label for item in app.expander)
 
 
 def test_new_short_upload_clears_previous_results_and_shows_plain_error():
@@ -79,3 +80,7 @@ def test_successful_forecast_shows_history_and_prediction_chart():
     assert app.session_state["forecast_frame"].shape[0] == 7
     assert any(item.label == "Rata-rata meleset model" for item in app.metric)
     assert any(item.label == "Meleset relatif" for item in app.metric)
+    assert app.selectbox[-1].value == 60
+    assert not app.multiselect
+    assert any("Tidak ada kolom faktor tambahan" in item.value for item in app.caption)
+    assert not any("No options to select" in item.value for item in app.caption)
